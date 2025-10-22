@@ -1,0 +1,67 @@
+name: Added Folder Logic and Deploy to Elastic Beanstalk
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout Code
+      uses: actions/checkout@v3
+
+    - name: Set up .NET
+      uses: actions/setup-dotnet@v3
+      with:
+        dotnet-version: '8.0.302'
+
+    - name: Install dependencies
+      run: dotnet restore
+
+    - name: Build
+      run: dotnet publish -c Release -o ./publish --self-contained -r linux-x64
+
+    - name: Debug Publish Directory
+      run: ls -l ./publish
+
+    - name: Create Deployment Package
+      run: |
+        zip -r deploy-package.zip .platform Procfile -j ./publish/*
+      shell: bash
+    - name: Debug Deployment Package
+      run: ls -l
+
+    - name: Verify Deployment Package Contents
+      run: unzip -l deploy-package.zip
+
+    - name: Configure AWS CLI
+      run: |
+        aws configure set aws_access_key_id ${{ secrets.AWS_ACCESS_KEY_ID }}
+        aws configure set aws_secret_access_key ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        aws configure set default.region ${{ secrets.AWS_REGION }}
+
+    - name: Upload to S3
+      run: |
+        aws s3 cp deploy-package.zip s3://elasticbeanstalk-us-east-2-643297055645/deploy-package.zip --region ${{ secrets.AWS_REGION }}
+
+    - name: Debug S3 Bucket
+      run: aws s3 ls s3://elasticbeanstalk-us-east-2-643297055645 --region ${{ secrets.AWS_REGION }}
+
+    - name: Deploy to Elastic Beanstalk
+      run: |
+        VERSION_LABEL="v${{ github.run_number }}-${{ github.sha }}"
+        
+        aws elasticbeanstalk create-application-version \
+          --application-name "${{ secrets.EB_APP_NAME }}" \
+          --version-label "$VERSION_LABEL" \
+          --source-bundle S3Bucket=elasticbeanstalk-us-east-2-643297055645,S3Key=deploy-package.zip \
+          --region ${{ secrets.AWS_REGION }}
+
+        aws elasticbeanstalk update-environment \
+          --application-name "${{ secrets.EB_APP_NAME }}" \
+          --environment-name "${{ secrets.EB_ENV_NAME }}" \
+          --version-label "$VERSION_LABEL" \
+          --region ${{ secrets.AWS_REGION }}
